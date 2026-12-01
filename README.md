@@ -35,7 +35,7 @@ cp .env.example .env         # then paste your Tradier sandbox token into .env
 
 ```bash
 uv run rtrisk snapshot              # one snapshot now (Kalshi + options)
-uv run rtrisk loop                  # every 5 min, weekdays 09:25–16:20 ET
+uv run rtrisk loop                  # every 5 min, weekdays 09:25–16:20 ET; Kalshi-only every 30 min otherwise
 uv run rtrisk loop --interval 120   # faster
 uv run rtrisk backfill-kalshi --days 21   # settled 4pm contracts + 1-min candles
 uv run rtrisk status                # files / MB per dataset per day

@@ -37,16 +37,22 @@ def run_snapshot(options: bool = True, books: bool = True) -> dict:
 
 
 def cmd_loop(args) -> None:
-    log.info("loop started: every %ss during %s-%s ET (force=%s)",
-             args.interval, config.MARKET_OPEN, config.MARKET_CLOSE, args.force)
+    log.info("loop started: every %ss during %s-%s ET, Kalshi-only every %ss off-hours (force=%s)",
+             args.interval, config.MARKET_OPEN, config.MARKET_CLOSE, args.offhours_interval, args.force)
+    last_off = float("-inf")
     while True:
         start = time.monotonic()
-        if args.force or market_window_open():
-            try:
+        sleep_for = 60.0  # off-hours: wake every minute so the open is caught promptly
+        try:
+            if args.force or market_window_open():
                 run_snapshot(options=not args.no_options, books=not args.no_books)
-            except Exception:
-                log.exception("snapshot failed")
-        time.sleep(max(5.0, args.interval - (time.monotonic() - start)))
+                sleep_for = args.interval
+            elif args.offhours_interval > 0 and start - last_off >= args.offhours_interval:
+                last_off = start
+                run_snapshot(options=False, books=not args.no_books)  # Kalshi trades overnight
+        except Exception:
+            log.exception("snapshot failed")
+        time.sleep(max(5.0, sleep_for - (time.monotonic() - start)))
 
 
 def cmd_status(_args) -> None:
@@ -71,6 +77,8 @@ def main() -> None:
 
     lp = sub.add_parser("loop", help="snapshot every --interval seconds during market hours")
     lp.add_argument("--interval", type=int, default=300)
+    lp.add_argument("--offhours-interval", type=int, default=1800,
+                    help="Kalshi-only snapshot interval outside market hours (0 = off)")
     lp.add_argument("--force", action="store_true", help="ignore market hours")
     lp.add_argument("--no-options", action="store_true")
     lp.add_argument("--no-books", action="store_true")
