@@ -26,6 +26,22 @@ class CostCapExceeded(RuntimeError):
     pass
 
 
+def _retry(fn, *args, attempts: int = 5, **kwargs):
+    """Retry transient Databento server errors (5xx / gateway timeouts) with backoff."""
+    import time as _time
+    from databento.common.error import BentoServerError
+
+    for i in range(attempts):
+        try:
+            return fn(*args, **kwargs)
+        except BentoServerError as e:
+            if i == attempts - 1:
+                raise
+            wait = 10 * 2 ** i
+            log.warning("databento server error (%s); retry %d/%d in %ss", e, i + 1, attempts - 1, wait)
+            _time.sleep(wait)
+
+
 def client():
     import databento as db
 
@@ -49,9 +65,9 @@ def estimate(c, schema: str, symbols, stype_in: str, start, end) -> dict:
               schema=schema, start=start, end=end)
     return {
         "schema": schema,
-        "cost_usd": float(c.metadata.get_cost(**kw)),
-        "mb": c.metadata.get_billable_size(**kw) / 1e6,
-        "records": int(c.metadata.get_record_count(**kw)),
+        "cost_usd": float(_retry(c.metadata.get_cost, **kw)),
+        "mb": _retry(c.metadata.get_billable_size, **kw) / 1e6,
+        "records": int(_retry(c.metadata.get_record_count, **kw)),
     }
 
 
@@ -62,7 +78,7 @@ def guarded_get(c, max_cost: float, **kw) -> tuple[pd.DataFrame, dict]:
                               f"(cap ${max_cost:.2f}); nothing downloaded")
     log.info("downloading %s: %s records, %.1f MB, est. $%.4f",
              kw["schema"], f"{est['records']:,}", est["mb"], est["cost_usd"])
-    store = c.timeseries.get_range(dataset=config.DATABENTO_DATASET, **kw)
+    store = _retry(c.timeseries.get_range, dataset=config.DATABENTO_DATASET, **kw)
     return store.to_df(), est
 
 
@@ -135,7 +151,7 @@ def pull_day(day: date, underlying: str = "SPX", max_cost: float = config.DATABE
     if out["quotes"]["cost_usd"] > remaining:
         raise CostCapExceeded(f"quotes would cost ${out['quotes']['cost_usd']:.2f} "
                               f"(remaining cap ${remaining:.2f}); definitions saved, quotes not downloaded")
-    frames = [c.timeseries.get_range(dataset=config.DATABENTO_DATASET, symbols=ch, **base).to_df()
+    frames = [_retry(c.timeseries.get_range, dataset=config.DATABENTO_DATASET, symbols=ch, **base).to_df()
               for ch in chunks]
     quotes = pd.concat(frames).reset_index()
     storage.write(quotes, "option_quotes", ts, tag=tag)
@@ -170,6 +186,10 @@ def backfill(start: date, end: date, underlying: str = "SPX", per_day_cap: float
             log.warning("%s stopped: %s", day, e)
             skipped.append((str(day), f"cost cap: {e}"))
             break
+        except Exception as e:  # e.g. repeated server errors: skip the day, rerun later picks it up
+            log.warning("%s failed, skipping: %s", day, e)
+            skipped.append((str(day), f"error: {e}"))
+            continue
         cost = r["definitions"]["cost_usd"] + r["quotes"]["cost_usd"]
         spent += cost
         done.append((str(day), r["contracts"], r["quote_rows"], round(cost, 4)))
