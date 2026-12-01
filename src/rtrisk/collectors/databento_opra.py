@@ -143,6 +143,41 @@ def pull_day(day: date, underlying: str = "SPX", max_cost: float = config.DATABE
     return out
 
 
+def _already_pulled(tag: str) -> bool:
+    return any((config.DATA_DIR / "raw" / "option_quotes").glob(f"date=*/option_quotes_{tag}_*.parquet"))
+
+
+def backfill(start: date, end: date, underlying: str = "SPX", per_day_cap: float = 0.5,
+             total_cap: float = 7.0) -> dict:
+    """Pull each trading day in [start, end]; stop before total estimated spend exceeds total_cap."""
+    avail_end = pd.Timestamp(dataset_range()["end"])
+    days = [d.date() for d in pd.bdate_range(start, end)]
+    spent, done, skipped = 0.0, [], []
+    for day in days:
+        tag = f"{underlying}_{day:%Y%m%d}"
+        if _already_pulled(tag):
+            skipped.append((str(day), "already downloaded"))
+            continue
+        if session_window(day)[1] > avail_end:
+            skipped.append((str(day), "not yet available"))
+            continue
+        if index_close(day, underlying) is None:
+            skipped.append((str(day), "no index close (holiday/half day)"))
+            continue
+        try:
+            r = pull_day(day, underlying, max_cost=min(per_day_cap, total_cap - spent))
+        except CostCapExceeded as e:
+            log.warning("%s stopped: %s", day, e)
+            skipped.append((str(day), f"cost cap: {e}"))
+            break
+        cost = r["definitions"]["cost_usd"] + r["quotes"]["cost_usd"]
+        spent += cost
+        done.append((str(day), r["contracts"], r["quote_rows"], round(cost, 4)))
+        log.info("%s done: %d contracts, %d quote rows, $%.4f (running total $%.2f)",
+                 day, r["contracts"], r["quote_rows"], cost, spent)
+    return {"spent_usd": spent, "done": done, "skipped": skipped}
+
+
 def dataset_range(c=None) -> dict:
     c = c or client()
     return c.metadata.get_dataset_range(config.DATABENTO_DATASET)

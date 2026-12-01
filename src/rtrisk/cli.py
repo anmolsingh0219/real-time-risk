@@ -101,6 +101,13 @@ def main() -> None:
     dt.add_argument("--backfill-days", type=int, default=0,
                     help="also print the estimated cost of N trading days at this day's size")
 
+    bf = sub.add_parser("databento-backfill", help="cost-capped multi-day pull of option quotes")
+    bf.add_argument("--start", required=True)
+    bf.add_argument("--end", required=True)
+    bf.add_argument("--underlying", default="SPX", choices=sorted(config.DATABENTO_PARENTS))
+    bf.add_argument("--per-day-cap", type=float, default=0.5)
+    bf.add_argument("--total-cap", type=float, default=7.0, help="stop before spend exceeds this (USD)")
+
     args = p.parse_args()
     _setup_logging()
     if args.cmd == "snapshot":
@@ -114,6 +121,14 @@ def main() -> None:
         cmd_status(args)
     elif args.cmd == "databento-test":
         cmd_databento_test(args)
+    elif args.cmd == "databento-backfill":
+        from datetime import date
+        from .collectors import databento_opra as dbo
+        r = dbo.backfill(date.fromisoformat(args.start), date.fromisoformat(args.end), args.underlying,
+                         per_day_cap=args.per_day_cap, total_cap=args.total_cap)
+        print(f"downloaded {len(r['done'])} days, est. spend ${r['spent_usd']:.2f}")
+        for d, why in r["skipped"]:
+            print(f"  skipped {d}: {why}")
 
 
 def cmd_databento_test(args) -> None:
