@@ -15,7 +15,7 @@ A Kalshi contract that pays $1 if the S&P 500 closes above *K* at 4pm is a **cas
 - [x] Agreement and calibration vs Kalshi quotes and settlements; fee-aware edge preview
 - [ ] Full mispricing / market-making study (maker vs taker, sizing)
 - [x] Hedged binary book: Greeks, minute-by-minute P&L explain, VaR/ES (HS, FHS, MC, delta-normal) with Kupiec backtest, stress tests, pin risk
-- [ ] Live dashboard
+- [x] Real-time risk dashboard: replay any day minute by minute with live risk recomputation, plus a live Kalshi ladder
 
 ## Pricing method (`rtrisk price`)
 
@@ -84,6 +84,25 @@ Risk is measured every 15 minutes on the frozen book:
 
 `rtrisk book-report` writes `data/derived/report/book_summary.md` and its figures: digital Greeks near expiry, the day's risk dashboard, cumulative P&L, attribution waterfall, VaR backtest, stress grids and pin risk.
 
+## Dashboard (`rtrisk dashboard`)
+
+A Streamlit app at http://localhost:8501 with two modes.
+
+- **Replay a day:** pick a day and a hedge, then press Play, or drag the time slider.
+  - Every tick recomputes the book's risk in ~80 ms, using only what was known at that minute:
+    - P&L
+    - Greeks
+    - VaR99 by full revaluation (filtered HS, HS, delta-normal)
+    - ES to the close
+    - a stress grid
+    - the payoff at the close
+    - limit usage (✅ / ⚠️ / ⛔)
+  - It also shows the Kalshi ladder and range market against the options-implied curve, with our positions marked, plus P&L under all four hedges, the Greeks path, VaR against the realized next-15-minute P&L, positions and the blotter.
+- **Live Kalshi:** the current 4pm S&P event from Kalshi's public API, refreshed every 30 s.
+  - Shows the ladder and the range market.
+  - Shows the forward, 1-sd move and annualized vol implied by Kalshi's own prices (a lognormal fitted to the mids).
+  - Live SPX option quotes are not available here (Databento is T+1), so the options overlay is only in replay.
+
 ## Data sources
 
 | Source | What | Key | Delay |
@@ -120,6 +139,7 @@ uv run rtrisk price --every 1 --workers 6   # SVI fits + Kalshi comparison for e
 uv run rtrisk price-report                  # summary tables + figures
 uv run rtrisk book                          # simulate the book, hedges, Greeks, VaR snapshots (all days)
 uv run rtrisk book-report                   # book tables + figures
+uv run rtrisk dashboard                     # real-time risk dashboard (replay + live Kalshi)
 uv run pytest                               # pricing + valuation tests
 ```
 
@@ -160,6 +180,8 @@ src/rtrisk/
   book/simulate.py       the trading rule, positions, MES and call-spread hedges, P&L attribution
   book/var.py            scenario library, HS/FHS/MC/delta-normal VaR & ES, Kupiec backtest, stress, pin risk
   book/run.py, report.py parallel batch; tables + figures
+  dashboard/engine.py    risk at a tick (replay) + live Kalshi ladder and implied fit
+  dashboard/app.py       Streamlit UI
   cli.py                 rtrisk command
 tests/test_pricing.py    IV round trip, digital = -dC/dK, SVI normalisation, fit recovery
 tests/test_book.py       Greeks vs closed form, range = Up(lo) - Up(hi), call-spread replication, expiry

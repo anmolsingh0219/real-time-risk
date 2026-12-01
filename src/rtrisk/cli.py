@@ -1,4 +1,4 @@
-"""Command line: rtrisk snapshot | loop | backfill-kalshi | status | databento-* | price | price-report | book | book-report"""
+"""Command line: rtrisk snapshot | loop | backfill-kalshi | status | databento-* | price | price-report | book | book-report | dashboard"""
 from __future__ import annotations
 
 import argparse
@@ -126,7 +126,17 @@ def main() -> None:
     br = sub.add_parser("book-report", help="tables + figures for the book")
     br.add_argument("--day", default="2026-11-24", help="example day for the single-day figures")
 
+    ds = sub.add_parser("dashboard", help="real-time risk dashboard (Streamlit): replay a day or watch Kalshi live")
+    ds.add_argument("--port", type=int, default=8501)
+
     args = p.parse_args()
+    if args.cmd == "dashboard":  # hand over to Streamlit (no logging setup needed)
+        import subprocess
+        import sys
+        from pathlib import Path
+        app = Path(__file__).parent / "dashboard" / "app.py"
+        raise SystemExit(subprocess.call([sys.executable, "-m", "streamlit", "run", str(app),
+                                          "--server.port", str(args.port), "--browser.gatherUsageStats", "false"]))
     _setup_logging()
     if args.cmd == "snapshot":
         run_snapshot(options=not args.no_options, books=not args.no_books)
