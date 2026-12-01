@@ -40,7 +40,8 @@ MARKET_CLOSE = time(16, 20)
 
 
 def load_env(path: Path = ROOT / ".env") -> None:
-    """Minimal .env loader (KEY=VALUE lines); existing env vars win."""
+    """Minimal .env loader (KEY=VALUE lines). Non-empty env vars win; re-read on every
+    snapshot so a token added to .env while `rtrisk loop` is running is picked up."""
     if not path.exists():
         return
     for line in path.read_text().splitlines():
@@ -48,4 +49,6 @@ def load_env(path: Path = ROOT / ".env") -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if not os.environ.get(key):
+            os.environ[key] = value
