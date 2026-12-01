@@ -1,4 +1,4 @@
-"""Command line: rtrisk snapshot | loop | backfill-kalshi | status"""
+"""Command line: rtrisk snapshot | loop | backfill-kalshi | status | databento-* | price | price-report"""
 from __future__ import annotations
 
 import argparse
@@ -108,6 +108,14 @@ def main() -> None:
     bf.add_argument("--per-day-cap", type=float, default=0.5)
     bf.add_argument("--total-cap", type=float, default=7.0, help="stop before spend exceeds this (USD)")
 
+    pr = sub.add_parser("price", help="fit SVI smiles and price Kalshi contracts off SPX options")
+    pr.add_argument("--day", help="one YYYY-MM-DD day (default: every day with option quotes)")
+    pr.add_argument("--every", type=int, default=1, help="minutes between fits")
+    pr.add_argument("--workers", type=int, default=4)
+
+    rp = sub.add_parser("price-report", help="summary tables + figures from the price outputs")
+    rp.add_argument("--day", default="2026-11-24", help="example day for the single-day figures")
+
     args = p.parse_args()
     _setup_logging()
     if args.cmd == "snapshot":
@@ -121,6 +129,17 @@ def main() -> None:
         cmd_status(args)
     elif args.cmd == "databento-test":
         cmd_databento_test(args)
+    elif args.cmd == "price":
+        from datetime import date
+        from .pricing import run
+        days = [date.fromisoformat(args.day)] if args.day else run.option_days()
+        res = run.price_days(days, every=args.every, workers=args.workers)
+        print(f"priced {len(res)} days: {sum(r[1] for r in res):,} fits, "
+              f"{sum(r[2] for r in res):,} contract-minutes")
+    elif args.cmd == "price-report":
+        from datetime import date
+        from .pricing import report
+        report.main(example_day=date.fromisoformat(args.day))
     elif args.cmd == "databento-backfill":
         from datetime import date
         from .collectors import databento_opra as dbo
