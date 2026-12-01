@@ -1,0 +1,15 @@
+# Collected market data stays local (Kalshi/Tradier terms; size)
+data/
+
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
