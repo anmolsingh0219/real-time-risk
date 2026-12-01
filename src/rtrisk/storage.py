@@ -45,8 +45,8 @@ def write_derived(df: pd.DataFrame, name: str, key: str) -> Path:
     return path
 
 
-def read_derived(name: str) -> pd.DataFrame:
-    files = sorted((DATA_DIR / "derived" / name).glob(f"{name}_*.parquet"))
+def read_derived(name: str, key: str | None = None) -> pd.DataFrame:
+    files = sorted((DATA_DIR / "derived" / name).glob(f"{name}_{key or '*'}.parquet"))
     if not files:
         return pd.DataFrame()
     return pd.concat((pd.read_parquet(f) for f in files), ignore_index=True)

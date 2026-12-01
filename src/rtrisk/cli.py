@@ -1,4 +1,4 @@
-"""Command line: rtrisk snapshot | loop | backfill-kalshi | status | databento-* | price | price-report"""
+"""Command line: rtrisk snapshot | loop | backfill-kalshi | status | databento-* | price | price-report | book | book-report"""
 from __future__ import annotations
 
 import argparse
@@ -116,6 +116,16 @@ def main() -> None:
     rp = sub.add_parser("price-report", help="summary tables + figures from the price outputs")
     rp.add_argument("--day", default="2026-11-24", help="example day for the single-day figures")
 
+    bk = sub.add_parser("book", help="simulate the hedged Kalshi binary book + VaR snapshots")
+    bk.add_argument("--day", help="one YYYY-MM-DD day (default: every priced day)")
+    bk.add_argument("--workers", type=int, default=6)
+    bk.add_argument("--threshold", type=float, default=0.01, help="edge beyond fees to trade ($)")
+    bk.add_argument("--clip", type=int, default=100)
+    bk.add_argument("--max-pos", type=int, default=1000)
+
+    br = sub.add_parser("book-report", help="tables + figures for the book")
+    br.add_argument("--day", default="2026-11-24", help="example day for the single-day figures")
+
     args = p.parse_args()
     _setup_logging()
     if args.cmd == "snapshot":
@@ -140,6 +150,19 @@ def main() -> None:
         from datetime import date
         from .pricing import report
         report.main(example_day=date.fromisoformat(args.day))
+    elif args.cmd == "book":
+        from datetime import date
+        from .book import run as book_run, simulate
+        cfg = simulate.Config(threshold=args.threshold, clip=args.clip, max_pos=args.max_pos)
+        days = [date.fromisoformat(args.day)] if args.day else None
+        d = book_run.run_book(days, workers=args.workers, cfg=cfg)
+        cols = ["pnl_unhedged", "pnl_delta", "pnl_cs", "pnl_cs_delta"]
+        print(f"{len(d)} days, {int(d['trades'].sum()):,} trades")
+        print(d[cols].describe().round(1).to_string())
+    elif args.cmd == "book-report":
+        from datetime import date
+        from .book import report as book_report
+        book_report.main(example_day=date.fromisoformat(args.day))
     elif args.cmd == "databento-backfill":
         from datetime import date
         from .collectors import databento_opra as dbo

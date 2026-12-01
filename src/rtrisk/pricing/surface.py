@@ -25,6 +25,8 @@ PARITY_STRIKES = 7         # strikes nearest the money used for the forward
 MIN_POINTS = 8             # minimum smile points to attempt a fit
 FIT_STDEVS = 6.0           # smile points used in the fit (ATM stdevs from the forward);
                            # beyond ~6 the 5-10c lottery quotes add noise, not information
+MIN_BID = 0.05             # one SPXW tick. Dropping tick-floor quotes was tested and made
+                           # wing arbitrage worse (they anchor the wings), so they stay in
 CORE_STDEVS = 3.0         # fit quality is scored within this many ATM stdevs of the forward
 YEAR_MINUTES = 365.0 * 24 * 60
 SESSION = (9 * 60 + 31, 16 * 60)  # ET minutes of day: first full 1-min bar .. the 4pm close
@@ -112,7 +114,7 @@ def smile_points(chain: pd.DataFrame, fwd: pd.DataFrame) -> pd.DataFrame:
     is_call = p["strike"].to_numpy() >= p["F"].to_numpy()
     bid = np.where(is_call, p["c_bid"], p["p_bid"])
     ask = np.where(is_call, p["c_ask"], p["p_ask"])
-    ok = (bid > 0) & (ask > bid)
+    ok = (bid >= MIN_BID) & (ask > bid)
     p, bid, ask, is_call = p[ok].copy(), bid[ok], ask[ok], is_call[ok]
     F, K, D = p["F"].to_numpy(), p["strike"].to_numpy(), p["D"].to_numpy()
     mid = (bid + ask) / 2 / D
@@ -162,6 +164,10 @@ def _fit_group(g: pd.DataFrame, x0):
         "inside_spread": float(inside[core].mean()) if core.any() else np.nan,
         "inside_spread_all": float(inside.mean()),
         "g_min": float(svi.g(p, kcore).min()),
+        # the digital is a tail integral, so wing arbitrage beyond the core can still push it out
+        # of [0, 1] or make it non-monotone inside the core: check it directly where Kalshi prices
+        "digital_ok": bool(np.all((up := svi.digital(p, kcore)) >= -1e-6) & np.all(up <= 1 + 1e-6)
+                           & np.all(np.diff(up) <= 1e-6)),
         "g_min_all": float(svi.g(p, kgrid).min()),
         "converged": bool(res.success),
     }
@@ -192,8 +198,9 @@ def fit_day(day: date, every: int = 1, expiries=None, underlying: str = "SPX",
                      "atm_vol": stats["s0"] / np.sqrt(f["T"]), **stats})
     params = pd.DataFrame(rows)
     if not params.empty:
-        # QC on the core: converged, enough points, RMSE < 5% of ATM vol, no butterfly arbitrage
+        # QC on the core: converged, enough points, RMSE < 5% of ATM vol, no butterfly arbitrage,
+        # and a digital that is a valid, decreasing probability
         params["ok"] = (params["converged"] & (params["n_core"] >= 6) & (params["rmse_rel"] < 0.05)
-                        & (params["g_min"] >= 0))
+                        & (params["g_min"] >= 0) & params["digital_ok"])
     log.info("%s: %d fits, rate %.4f", day, len(params), rate)
     return (params, pts) if return_points else params

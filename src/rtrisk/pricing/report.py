@@ -77,6 +77,7 @@ def fit_table(params: pd.DataFrame) -> pd.DataFrame:
         "median RMSE (half-spreads)": g["rmse_spreads"].median(),
         "core quotes repriced inside bid-ask %": 100 * g["inside_spread"].median(),
         "butterfly arb in core %": 100 * (g["g_min"] < 0).mean(),
+        "invalid digital in core %": 100 * (~g["digital_ok"]).mean() if "digital_ok" in g else np.nan,
         "fits passing QC %": 100 * g["ok"].mean(),
     }), include_groups=False)
 
@@ -161,7 +162,7 @@ def _style():
         "axes.labelsize": 9, "xtick.color": INK2, "ytick.color": INK2, "xtick.labelsize": 8.5,
         "ytick.labelsize": 8.5, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6,
         "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False,
-        "legend.fontsize": 8.5, "font.size": 9, "lines.linewidth": 1.6, "figure.dpi": 150,
+        "legend.fontsize": 8.5, "font.size": 9, "lines.linewidth": 1.6, "figure.dpi": 150, "axes.axisbelow": True,
     })
     return plt
 

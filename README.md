@@ -14,7 +14,7 @@ A Kalshi contract that pays $1 if the S&P 500 closes above *K* at 4pm is a **cas
 - [x] Vol-surface fit (SVI, every minute) and option-implied digital/range prices for every Kalshi 4pm S&P contract
 - [x] Agreement and calibration vs Kalshi quotes and settlements; fee-aware edge preview
 - [ ] Full mispricing / market-making study (maker vs taker, sizing)
-- [ ] Hedged binary book: Greeks, P&L explain, VaR/ES, stress tests
+- [x] Hedged binary book: Greeks, minute-by-minute P&L explain, VaR/ES (HS, FHS, MC, delta-normal) with Kupiec backtest, stress tests, pin risk
 - [ ] Live dashboard
 
 ## Pricing method (`rtrisk price`)
@@ -32,18 +32,57 @@ For every minute of every trading day and each SPXW expiry that settles on a Kal
 ## First results (39 trading days, Oct 2 – Nov 25, 2026)
 
 - **SVI fits:** 25,913 smiles, one per minute per expiry.
-  - 0DTE: median error 1.1% of ATM vol within ±3 ATM stdevs (about one bid/ask half-spread); 97% pass QC.
+  - 0DTE: median error 1.1% of ATM vol within ±3 ATM stdevs (about one bid/ask half-spread); 96% pass QC (no butterfly arbitrage, and the implied digital is a valid decreasing probability).
   - 1DTE+: 1.8% of ATM vol. Five-parameter SVI cannot follow the 1DTE smile's wiggles inside its very tight spreads.
-- **Agreement with Kalshi:** over 453k contract-minutes (two-sided, spread ≤ 5¢), the option-implied price sits inside Kalshi's bid/ask **82%** of the time.
-  - Mean absolute gap 0.8¢ against a 3.3¢ average Kalshi spread; mean bias 0.03¢.
+- **Agreement with Kalshi:** over 418k contract-minutes (two-sided, spread ≤ 5¢), the option-implied price sits inside Kalshi's bid/ask **81%** of the time.
+  - Mean absolute gap 0.8¢ against a 3.2¢ average Kalshi spread; mean bias 0.06¢.
   - The model-free call spread agrees with SVI to 0.5¢.
 - **Where they disagree:**
   - **Tails:** beyond 2 ATM stdevs, Kalshi is 1.5–2¢ rich on both wings.
   - **Last hour:** in the final hour, the option price is outside Kalshi's quote 35–37% of the time.
-- **Calibration vs settlement:** the two sources are indistinguishable (Brier 0.1117 Kalshi vs 0.1119 SVI). When they disagree by ≥ 2¢, SVI scores slightly better (log loss 0.375 vs 0.381).
-- **Fee-aware edge (preview, not a backtest):** at half-hourly snapshots, crossing Kalshi's spread when SVI disagrees by more than taker fee + 1¢ earned +4.9¢ per contract (312 signals, 35 days, t ≈ 2.1 on daily P&L).
+- **Calibration vs settlement:** the two sources are indistinguishable (Brier 0.1141 Kalshi vs 0.1143 SVI). When they disagree by ≥ 2¢, SVI scores slightly better (log loss 0.387 vs 0.392).
+- **Fee-aware edge (preview, not a backtest):** at half-hourly snapshots, crossing Kalshi's spread when SVI disagrees by more than taker fee + 1¢ earned +4.5¢ per contract (298 signals, 35 days, t ≈ 1.9 on daily P&L).
   - Most of it comes from selling longshot YES contracts priced ≤ 10¢.
   - Caveats: same-day contracts share one outcome, top-of-book size is unknown, and there is no latency or queue modelling.
+
+## The hedged binary book (`rtrisk book`)
+
+The book trades the fee-aware signal minute by minute, on same-day contracts only, so it is flat every evening:
+- 100-contract clips, at most 1,000 contracts per market, and a 5-minute cooldown per market.
+- Exact Kalshi fee rounding.
+
+Every position is valued off the minute's SVI smile. Greeks come from bump-and-reprice, with a forward bump of 0.1 stdev, ±0.5 vol pt, and 1 minute.
+
+The same Kalshi trades are run under four hedging choices:
+- **unhedged**
+- **delta-hedged** with MES futures, rebalanced every minute (half-tick cost)
+- **static call-spread replication** in SPXW: C(K−5) − C(K+5) ≈ 1,000 × Up(K), crossing the option spreads
+- **call spreads + MES** together
+
+Risk is measured every 15 minutes on the frozen book:
+- **VaR99 / ES97.5 at a 15-minute horizon:** full revaluation of every digital, under historical (HS), implied-vol-filtered historical (FHS), Monte Carlo and delta-normal scenarios. HS and FHS use earlier days only. Each VaR is backtested against the next 15 minutes' P&L with Kupiec's test.
+- **To-close ES** under the options-implied distribution.
+- **Stress grids:** index move × ATM-vol shock.
+- **Expiry payoff profiles**, which show the pin risk.
+
+### Book results (39 days, 3,062 trades, 306k contracts)
+
+| Hedge | total P&L | mean / std per day | t | 15-min VaR99 (HS) |
+|---|---|---|---|---|
+| Unhedged | $3,651 | $94 / $953 | 0.6 | $358 |
+| Delta-hedged (MES) | $2,342 | $60 / $249 | 1.5 | $219 |
+| Call-spread hedged | $16 | $0 / $120 | 0.0 | $15 |
+
+- **The trade is short volatility.** Fading the longshot bias means selling out-of-the-money digitals and buying in-the-money ones, so the book is short gamma.
+  - Minute-by-minute attribution: entry edge +$4.6k, theta +$12.4k, gamma −$14.5k, vega −$1.5k.
+  - A Greeks Taylor expansion explains 99.2% of 1-minute P&L variance (R²), and the attribution reconciles to realized P&L to the cent.
+- **Delta hedging with micro futures keeps most of the edge** and cuts daily P&L volatility by 74%. 15-minute VaR falls only 39%, because what is left is gamma.
+- **Static option replication removes ~96% of VaR, but it also removes the edge.** Crossing SPX option spreads ($3.5k) costs about as much as the Kalshi mispricing ($4.6k). What remains is pin risk within ±5 points of each strike.
+- **VaR backtest:**
+  - Only implied-vol-filtered HS passes Kupiec on both the unhedged book (0.8% breaches, p = 0.57) and the delta-hedged book (1.2%, p = 0.64).
+  - Delta-normal VaR fails badly (6.6% and 16.9% breaches), because a delta-hedged digital book has near-zero delta but large gamma.
+
+`rtrisk book-report` writes `data/derived/report/book_summary.md` and its figures: digital Greeks near expiry, the day's risk dashboard, cumulative P&L, attribution waterfall, VaR backtest, stress grids and pin risk.
 
 ## Data sources
 
@@ -79,7 +118,9 @@ uv run rtrisk databento-backfill --start 2026-10-02 --end 2026-11-30 --total-cap
 ```bash
 uv run rtrisk price --every 1 --workers 6   # SVI fits + Kalshi comparison for every day with option data
 uv run rtrisk price-report                  # summary tables + figures
-uv run pytest                               # pricing math tests
+uv run rtrisk book                          # simulate the book, hedges, Greeks, VaR snapshots (all days)
+uv run rtrisk book-report                   # book tables + figures
+uv run pytest                               # pricing + valuation tests
 ```
 
 Without a Tradier token, the options part is skipped with a warning and Kalshi still collects.
@@ -115,6 +156,11 @@ src/rtrisk/
   pricing/compare.py     Kalshi contract bounds, as-of quote join, option-implied prices
   pricing/run.py         parallel batch over days
   pricing/report.py      summary tables + figures
+  book/valuation.py      digitals, call spreads, bump-and-reprice Greeks, scenario revaluation
+  book/simulate.py       the trading rule, positions, MES and call-spread hedges, P&L attribution
+  book/var.py            scenario library, HS/FHS/MC/delta-normal VaR & ES, Kupiec backtest, stress, pin risk
+  book/run.py, report.py parallel batch; tables + figures
   cli.py                 rtrisk command
 tests/test_pricing.py    IV round trip, digital = -dC/dK, SVI normalisation, fit recovery
+tests/test_book.py       Greeks vs closed form, range = Up(lo) - Up(hi), call-spread replication, expiry
 ```
