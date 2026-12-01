@@ -91,6 +91,16 @@ def main() -> None:
 
     sub.add_parser("status", help="files and size per dataset/day")
 
+    dt = sub.add_parser("databento-test",
+                        help="cost-capped 1-day pull of SPXW/NDXP quotes + backfill cost estimate")
+    dt.add_argument("--day", required=True, help="YYYY-MM-DD trading day")
+    dt.add_argument("--underlying", default="SPX", choices=sorted(config.DATABENTO_PARENTS))
+    dt.add_argument("--max-cost", type=float, default=config.DATABENTO_MAX_COST_USD,
+                    help="refuse to download if the estimate exceeds this (USD)")
+    dt.add_argument("--estimate-only", action="store_true", help="free metadata calls only")
+    dt.add_argument("--backfill-days", type=int, default=0,
+                    help="also print the estimated cost of N trading days at this day's size")
+
     args = p.parse_args()
     _setup_logging()
     if args.cmd == "snapshot":
@@ -102,6 +112,34 @@ def main() -> None:
                         min_volume=args.min_volume, with_candles=not args.no_candles)
     elif args.cmd == "status":
         cmd_status(args)
+    elif args.cmd == "databento-test":
+        cmd_databento_test(args)
+
+
+def cmd_databento_test(args) -> None:
+    from datetime import date
+    from .collectors import databento_opra as dbo
+
+    rng = dbo.dataset_range()
+    print(f"OPRA.PILLAR available: {rng.get('start')} -> {rng.get('end')}")
+    day = date.fromisoformat(args.day)
+    try:
+        r = dbo.pull_day(day, args.underlying, max_cost=args.max_cost, estimate_only=args.estimate_only)
+    except dbo.CostCapExceeded as e:
+        print(f"STOPPED (cost cap): {e}")
+        return
+    print(f"{r['underlying']} {r['day']}  close={r['spot']:.2f}")
+    for k in ("definitions", "quotes"):
+        if k in r:
+            e = r[k]
+            print(f"  {k:12s} {e['records']:>12,} records {e['mb']:9.1f} MB   est. ${e['cost_usd']:.4f}")
+    if "contracts" in r:
+        print(f"  contracts kept: {r['contracts']:,} across expiries {r['expiries']}")
+        print(f"  quote rows downloaded: {r['quote_rows']:,}")
+        day_cost = r["definitions"]["cost_usd"] + r["quotes"]["cost_usd"]
+        print(f"  total est. cost for this day: ${day_cost:.4f}")
+        if args.backfill_days:
+            print(f"  -> {args.backfill_days} trading days at this size: ~${day_cost * args.backfill_days:.2f}")
 
 
 if __name__ == "__main__":

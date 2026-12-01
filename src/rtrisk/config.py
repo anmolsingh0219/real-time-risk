@@ -34,6 +34,15 @@ OPTION_UNDERLYINGS = ["SPX", "NDX"]  # roots incl. SPXW / NDXP PM-settled dailie
 OPTION_MAX_DTE = 7  # calendar days; Kalshi index contracts are daily/weekly
 QUOTE_SYMBOLS = ["SPX", "NDX", "XSP", "SPY", "QQQ", "VIX"]
 
+# --- Options (Databento, OPRA) ----------------------------------------------
+DATABENTO_DATASET = "OPRA.PILLAR"
+# PM-settled dailies/weeklies: settle on the 4pm close, same as Kalshi's 4pm contracts
+DATABENTO_PARENTS = {"SPX": "SPXW.OPT", "NDX": "NDXP.OPT"}
+DATABENTO_QUOTE_SCHEMA = "cbbo-1m"   # consolidated best bid/offer, sampled every minute
+DATABENTO_MAX_DTE = 7                # calendar days to expiry kept
+DATABENTO_STRIKE_BAND = 0.06         # keep strikes within ±6% of the index close
+DATABENTO_MAX_COST_USD = 1.00        # hard cap per download; raise explicitly with --max-cost
+
 # --- Collection window (ET) -------------------------------------------------
 MARKET_OPEN = time(9, 25)
 MARKET_CLOSE = time(16, 20)
