@@ -82,7 +82,9 @@ def select_contracts(defs: pd.DataFrame, day: date, spot: float,
                      max_dte: int = config.DATABENTO_MAX_DTE,
                      band: float = config.DATABENTO_STRIKE_BAND) -> pd.DataFrame:
     d = defs.drop_duplicates("raw_symbol", keep="last").copy()
-    d["expiration_date"] = pd.to_datetime(d["expiration"], utc=True).dt.tz_convert(config.ET).dt.date
+    # OPRA definitions store expiry as 00:00 UTC on the expiry date (matches the OSI symbol's
+    # YYMMDD). Do NOT convert to ET first: that shifts every expiry back one day.
+    d["expiration_date"] = pd.to_datetime(d["expiration"], utc=True).dt.date
     d["dte"] = (pd.to_datetime(d["expiration_date"]) - pd.Timestamp(day)).dt.days
     keep = d["dte"].between(0, max_dte) & d["strike_price"].between(spot * (1 - band), spot * (1 + band))
     return d.loc[keep, ["raw_symbol", "instrument_id", "instrument_class", "strike_price",
@@ -100,14 +102,23 @@ def pull_day(day: date, underlying: str = "SPX", max_cost: float = config.DATABE
     day_start, day_end = pd.Timestamp(day, tz="UTC"), pd.Timestamp(day, tz="UTC") + pd.Timedelta(days=1)
 
     out = {"day": str(day), "underlying": underlying, "spot": spot}
-    def_kw = dict(symbols=parent, stype_in="parent", schema="definition", start=day_start, end=day_end)
-    out["definitions"] = estimate(c, **def_kw)
+    tag = f"{underlying}_{day:%Y%m%d}"
+    ts = datetime.now(timezone.utc)
+    cached = sorted((config.DATA_DIR / "raw" / "option_defs").glob(f"date=*/option_defs_{tag}_*.parquet"))
+    if cached:  # already paid for: reuse
+        defs = pd.read_parquet(cached[-1])
+        out["definitions"] = {"schema": "definition", "cost_usd": 0.0, "mb": 0.0,
+                              "records": len(defs), "cached": True}
+    else:
+        def_kw = dict(symbols=parent, stype_in="parent", schema="definition", start=day_start, end=day_end)
+        out["definitions"] = estimate(c, **def_kw)
+        if estimate_only:
+            return out
+        defs, _ = guarded_get(c, max_cost, **def_kw)
+        defs = defs.reset_index()
+        storage.write(defs, "option_defs", ts, tag=tag)
     if estimate_only:
         return out
-    defs, _ = guarded_get(c, max_cost, **def_kw)
-    defs = defs.reset_index()
-    ts = datetime.now(timezone.utc)
-    storage.write(defs, "option_defs", ts, tag=f"{underlying}_{day:%Y%m%d}")
 
     sel = select_contracts(defs, day, spot)
     out["contracts"] = len(sel)
@@ -127,7 +138,7 @@ def pull_day(day: date, underlying: str = "SPX", max_cost: float = config.DATABE
     frames = [c.timeseries.get_range(dataset=config.DATABENTO_DATASET, symbols=ch, **base).to_df()
               for ch in chunks]
     quotes = pd.concat(frames).reset_index()
-    storage.write(quotes, "option_quotes", ts, tag=f"{underlying}_{day:%Y%m%d}")
+    storage.write(quotes, "option_quotes", ts, tag=tag)
     out["quote_rows"] = len(quotes)
     return out
 
