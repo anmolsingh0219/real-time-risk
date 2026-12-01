@@ -29,12 +29,15 @@ class CostCapExceeded(RuntimeError):
 def _retry(fn, *args, attempts: int = 5, **kwargs):
     """Retry transient Databento server errors (5xx / gateway timeouts) with backoff."""
     import time as _time
+
+    import requests
     from databento.common.error import BentoServerError
 
+    transient = (BentoServerError, requests.exceptions.Timeout, requests.exceptions.ConnectionError)
     for i in range(attempts):
         try:
             return fn(*args, **kwargs)
-        except BentoServerError as e:
+        except transient as e:
             if i == attempts - 1:
                 raise
             wait = 10 * 2 ** i
