@@ -155,13 +155,14 @@ def _candles_frame(ticker: str, candles: list[dict]) -> pd.DataFrame:
 
 
 def fetch_candles(c: Client, series: str, ticker: str, start: datetime, end: datetime,
-                  minutes: int = 1) -> pd.DataFrame:
+                  minutes: int = 1, historical: bool = False) -> pd.DataFrame:
     frames, step = [], timedelta(minutes=minutes * (MAX_CANDLES - 1))
+    path = (f"historical/markets/{ticker}/candlesticks" if historical
+            else f"series/{series}/markets/{ticker}/candlesticks")
     t0 = start
     while t0 < end:
         t1 = min(t0 + step, end)
-        d = c.get(f"series/{series}/markets/{ticker}/candlesticks",
-                  start_ts=int(t0.timestamp()), end_ts=int(t1.timestamp()), period_interval=minutes)
+        d = c.get(path, start_ts=int(t0.timestamp()), end_ts=int(t1.timestamp()), period_interval=minutes)
         frames.append(_candles_frame(ticker, d.get("candlesticks", [])))
         t0 = t1
     frames = [f for f in frames if not f.empty]
@@ -207,4 +208,72 @@ def backfill(days: int = 21, series: list[str] | None = None, close_hour_et: int
                 n_candles = len(candles)
         counts[s] = (len(df), n_candles)
         log.info("backfill %s: %d settled contracts, %d traded, %d candles", s, len(df), len(traded), n_candles)
+    return counts
+
+
+# ----------------------------------------------------------------------------- historical archive
+# Kalshi moves markets settled before its "historical cutoff" (GET historical/cutoff) out of the
+# live endpoints into historical/markets, historical/markets/{ticker}/candlesticks and
+# historical/trades. The 4pm S&P events are fetched day by day by event ticker.
+
+def event_code(day) -> str:
+    return day.strftime("%y%b%d").upper()  # 2026-09-15 -> 26SEP15
+
+
+def fetch_historical_event(c: Client, event_ticker: str) -> list[dict]:
+    out, cursor = [], None
+    while True:
+        d = c.get("historical/markets", event_ticker=event_ticker, limit=1000, cursor=cursor)
+        ms = d.get("markets", [])
+        out.extend(ms)
+        cursor = d.get("cursor")
+        if not cursor or not ms:
+            return out
+
+
+def backfill_historical(start, end, series=("KXINX", "KXINXU"), settled: bool = True,
+                        candles: bool = True, min_volume: float = 1, batch_days: int = 20) -> dict:
+    """4pm S&P contracts settled before the historical cutoff, written in batches of days."""
+    c = client()
+    run_ts = datetime.now(timezone.utc)
+    days = list(pd.bdate_range(start, end))
+    counts = {}
+    for s in series:
+        n_mk = n_cd = 0
+        for b in range(0, len(days), batch_days):
+            chunk = days[b:b + batch_days]
+            sdfs, cdfs = [], []
+            for day in chunk:
+                try:
+                    ms = fetch_historical_event(c, f"{s}-{event_code(day)}H1600")
+                except Exception as e:
+                    log.warning("%s %s: %s", s, day.date(), e)
+                    continue
+                if not ms:
+                    continue
+                df = markets_frame(ms, s, run_ts)
+                df = df[df["close_time"].dt.tz_convert(config.ET).dt.hour == 16]
+                sdfs.append(df)
+                if candles:
+                    for r in df[df["volume"].fillna(0) >= min_volume].itertuples(index=False):
+                        st = r.open_time if pd.notna(r.open_time) else r.close_time - timedelta(days=1)
+                        try:
+                            cdfs.append(fetch_candles(c, s, r.ticker, st.to_pydatetime(),
+                                                      r.close_time.to_pydatetime(), historical=True))
+                        except Exception as e:
+                            log.warning("candles %s failed: %s", r.ticker, e)
+            tag = f"{s}_hist_{chunk[0]:%Y%m%d}"
+            if settled and sdfs:
+                sd = pd.concat(sdfs, ignore_index=True)
+                storage.write(sd, "kalshi_settled", run_ts, tag=tag)
+                n_mk += len(sd)
+            cdfs = [x for x in cdfs if not x.empty]
+            if candles and cdfs:
+                cd = pd.concat(cdfs, ignore_index=True)
+                cd.insert(0, "series", s)
+                storage.write(cd, "kalshi_candles", run_ts, tag=tag)
+                n_cd += len(cd)
+            log.info("%s historical %s..%s: %d contracts, %d candles so far", s, chunk[0].date(),
+                     chunk[-1].date(), n_mk, n_cd)
+        counts[s] = (n_mk, n_cd)
     return counts

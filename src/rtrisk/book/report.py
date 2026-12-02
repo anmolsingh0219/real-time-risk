@@ -50,7 +50,7 @@ def activity_table(d: pd.DataFrame) -> pd.DataFrame:
         "entry edge $ (fair - price - fee)": [d["entry_edge"].sum()],
         "call-spread hedge cost $": [d["hedge_cost_cs"].sum()], "MES hedge cost $": [d["hedge_cost_mes"].sum()],
         "avg max gross contracts": [d["max_gross"].mean()], "avg max |$delta| per pt": [d["max_abs_delta"].mean()],
-    }).T.rename(columns={0: "39-day total"})
+    }).T.rename(columns={0: f"{len(d)}-day total"})
 
 
 def attribution_table(d: pd.DataFrame, attr: pd.DataFrame) -> pd.DataFrame:
@@ -193,7 +193,7 @@ def fig_attribution(t: pd.DataFrame, plt):
     ax.set_ylim(ends.min() - pad, ends.max() + pad)
     ax.set_xticks(range(len(vals) + 1), labels + ["total"])
     ax.axhline(0, color=INK2, lw=0.8)
-    ax.set_ylabel("$ over 39 days")
+    ax.set_ylabel("$ over the sample")
     ax.set_title("Where the unhedged book's P&L came from (Greek attribution, minute by minute)")
     fig.tight_layout()
     return fig
@@ -287,7 +287,7 @@ def main(example_day: date = date(2026, 11, 24)) -> None:
         "## Activity\n", _md(activity_table(d)), "",
         "## Daily P&L by hedging choice\n", _md(pnl_table(d)), "",
         "## Risk by hedging choice\n", _md(risk_table(var, d)), "",
-        "## P&L attribution of the unhedged book (39 days)\n", _md(at, 3), "",
+        f"## P&L attribution of the unhedged book ({len(d)} days)\n", _md(at, 3), "",
         "## VaR backtest (15-minute horizon, 99%; Kupiec proportion-of-failures test)\n", _md(bt, 3), "",
         f"## Stress test, {example_day:%b %d} 14:00 ET (P&L $, instantaneous)\n",
     ]

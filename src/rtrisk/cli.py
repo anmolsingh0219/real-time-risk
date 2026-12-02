@@ -107,11 +107,20 @@ def main() -> None:
     bf.add_argument("--underlying", default="SPX", choices=sorted(config.DATABENTO_PARENTS))
     bf.add_argument("--per-day-cap", type=float, default=0.5)
     bf.add_argument("--total-cap", type=float, default=7.0, help="stop before spend exceeds this (USD)")
+    bf.add_argument("--max-dte", type=int, default=config.DATABENTO_MAX_DTE, help="expiries up to this many days")
+
+    bh = sub.add_parser("backfill-kalshi-hist", help="4pm S&P contracts from Kalshi's historical archive")
+    bh.add_argument("--start", required=True)
+    bh.add_argument("--end", required=True)
+    bh.add_argument("--series", nargs="+", default=["KXINX", "KXINXU"])
+    bh.add_argument("--no-candles", action="store_true")
+    bh.add_argument("--no-settled", action="store_true")
 
     pr = sub.add_parser("price", help="fit SVI smiles and price Kalshi contracts off SPX options")
     pr.add_argument("--day", help="one YYYY-MM-DD day (default: every day with option quotes)")
     pr.add_argument("--every", type=int, default=1, help="minutes between fits")
     pr.add_argument("--workers", type=int, default=4)
+    pr.add_argument("--skip-existing", action="store_true", help="only days without pricing outputs")
 
     rp = sub.add_parser("price-report", help="summary tables + figures from the price outputs")
     rp.add_argument("--day", default="2026-11-24", help="example day for the single-day figures")
@@ -125,6 +134,11 @@ def main() -> None:
 
     br = sub.add_parser("book-report", help="tables + figures for the book")
     br.add_argument("--day", default="2026-11-24", help="example day for the single-day figures")
+
+    rb = sub.add_parser("robustness", help="out-of-sample, bootstrap, latency, fills, sensitivity, VaR tests")
+    rb.add_argument("--no-grids", action="store_true")
+    rb.add_argument("--fills-days", type=int, default=40)
+    rb.add_argument("--workers", type=int, default=6)
 
     ds = sub.add_parser("dashboard", help="real-time risk dashboard (Streamlit): replay a day or watch Kalshi live")
     ds.add_argument("--port", type=int, default=8501)
@@ -145,6 +159,9 @@ def main() -> None:
     elif args.cmd == "backfill-kalshi":
         kalshi.backfill(days=args.days, close_hour_et=None if args.all_hours else 16,
                         min_volume=args.min_volume, with_candles=not args.no_candles)
+    elif args.cmd == "backfill-kalshi-hist":
+        print(kalshi.backfill_historical(args.start, args.end, series=args.series,
+                                         settled=not args.no_settled, candles=not args.no_candles))
     elif args.cmd == "status":
         cmd_status(args)
     elif args.cmd == "databento-test":
@@ -153,6 +170,10 @@ def main() -> None:
         from datetime import date
         from .pricing import run
         days = [date.fromisoformat(args.day)] if args.day else run.option_days()
+        if args.skip_existing:
+            done = config.DATA_DIR / "derived" / "kalshi_compare"
+            days = [d for d in days if not (done / f"kalshi_compare_{d:%Y%m%d}.parquet").exists()]
+            print(f"{len(days)} days to price")
         res = run.price_days(days, every=args.every, workers=args.workers)
         print(f"priced {len(res)} days: {sum(r[1] for r in res):,} fits, "
               f"{sum(r[2] for r in res):,} contract-minutes")
@@ -173,11 +194,14 @@ def main() -> None:
         from datetime import date
         from .book import report as book_report
         book_report.main(example_day=date.fromisoformat(args.day))
+    elif args.cmd == "robustness":
+        from .research import robustness
+        robustness.main(run_grids=not args.no_grids, fills_days=args.fills_days, workers=args.workers)
     elif args.cmd == "databento-backfill":
         from datetime import date
         from .collectors import databento_opra as dbo
         r = dbo.backfill(date.fromisoformat(args.start), date.fromisoformat(args.end), args.underlying,
-                         per_day_cap=args.per_day_cap, total_cap=args.total_cap)
+                         per_day_cap=args.per_day_cap, total_cap=args.total_cap, max_dte=args.max_dte)
         print(f"downloaded {len(r['done'])} days, est. spend ${r['spent_usd']:.2f}")
         for d, why in r["skipped"]:
             print(f"  skipped {d}: {why}")

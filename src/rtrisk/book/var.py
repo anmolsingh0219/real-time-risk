@@ -42,17 +42,43 @@ def scenario_library(h: int) -> pd.DataFrame:
         s = g.set_index("ts")[["F", "sigma"]]
         fut = s.reindex(s.index + pd.Timedelta(minutes=h))
         fut.index = s.index
+        et = s.index.tz_convert(config.ET)
         w = pd.DataFrame({"day": day, "r": np.log(fut["F"] / s["F"]),
-                          "vr": fut["sigma"] / s["sigma"], "sigma0": s["sigma"]}).dropna()
+                          "vr": fut["sigma"] / s["sigma"], "sigma0": s["sigma"],
+                          "mod": et.hour * 60 + et.minute}).dropna()
         out.append(w.reset_index())
     return pd.concat(out, ignore_index=True)
 
 
+SEASON_BUCKET = 30  # minutes per bucket of the intraday volatility profile
+
+
+def intraday_profile(past: pd.DataFrame) -> pd.Series:
+    """Relative 15-minute volatility by half hour of the day, from standardised past returns."""
+    z2 = (past["r"] / past["sigma0"]) ** 2
+    return np.sqrt(z2.groupby(past["mod"] // SEASON_BUCKET).mean() / z2.mean())
+
+
 def scenarios(lib: pd.DataFrame, day: pd.Timestamp, sigma_now: float, h: int, method: str,
-              rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray] | None:
+              rng: np.random.Generator, mod: int | None = None) -> tuple[np.ndarray, np.ndarray] | None:
+    """Scenario (log return, ATM-vol ratio) pairs from earlier days.
+
+    FHS_TOD is seasonally adjusted FHS: each past return is rescaled by today's implied vol and by
+    the ratio of the intraday volatility profile now vs when it happened. The open is far more
+    volatile per minute than lunch; pooled FHS understated morning risk and overstated midday
+    risk in the backtest.
+    """
     past = lib[lib["day"] < day]
     if past["day"].nunique() < 3:
         return None
+    if method == "FHS_TOD" and mod is not None:
+        prof = intraday_profile(past)
+        f_then = (past["mod"] // SEASON_BUCKET).map(prof).fillna(1.0).to_numpy()
+        f_now = float(prof.get(mod // SEASON_BUCKET, 1.0))
+        idx = rng.choice(len(past), size=min(N_SCEN, len(past)), replace=False)
+        x = past.iloc[idx]
+        r = x["r"].to_numpy() * sigma_now / x["sigma0"].to_numpy() * f_now / f_then[idx]
+        return r, x["vr"].to_numpy()
     if method in ("HS", "FHS"):
         idx = rng.choice(len(past), size=min(N_SCEN, len(past)), replace=False)
         x = past.iloc[idx]
@@ -118,6 +144,10 @@ def var_es(pnl: np.ndarray) -> tuple[float, float]:
     return var, float(tail.mean())
 
 
+def var975(pnl: np.ndarray) -> float:
+    return float(np.quantile(-np.asarray(pnl), ALPHA_ES))
+
+
 def realised(res: DayResult, ts, st: dict, h: int) -> dict[str, float]:
     """Hypothetical P&L of the frozen book over (ts, ts + h]: refitted smile or settlement."""
     grid = res.data.grid.set_index("ts")
@@ -167,8 +197,9 @@ def snapshot_var(res: DayResult, lib: pd.DataFrame, cfg: Config = Config(), seed
         real = realised(res, ts, st, h)
         for v, x in real.items():
             rows.append({**base, "variant": v, "method": "realised", "pnl": x})
-        for method in ("HS", "FHS", "MC"):
-            sc = scenarios(lib, day, st["sigma"], h, method, rng)
+        et_now = ts.tz_convert(config.ET)
+        for method in ("HS", "FHS", "FHS_TOD", "MC"):
+            sc = scenarios(lib, day, st["sigma"], h, method, rng, mod=et_now.hour * 60 + et_now.minute)
             if sc is None:
                 continue
             r, vr = sc
@@ -176,12 +207,14 @@ def snapshot_var(res: DayResult, lib: pd.DataFrame, cfg: Config = Config(), seed
             kp, sp = component_pnl(st, dF, st["sigma"] * (vr - 1), hy)
             for v, pnl in variant_pnl(st, kp, sp, dF).items():
                 var, es = var_es(pnl)
-                rows.append({**base, "variant": v, "method": method, "VaR": var, "ES": es})
+                rows.append({**base, "variant": v, "method": method, "VaR": var, "ES": es,
+                             "VaR975": var975(pnl)})
         sd = st["F"] * st["sigma"] * np.sqrt(hy)
         for v, (use_cs, col) in VARIANTS.items():
             delta = st["k_delta"] + (st["s_delta"] if use_cs else 0.0) + st["mes"][v] * V.MES_MULT
             rows.append({**base, "variant": v, "method": "DN", "VaR": norm.ppf(ALPHA_VAR) * abs(delta) * sd,
-                         "ES": norm.pdf(norm.ppf(ALPHA_ES)) / (1 - ALPHA_ES) * abs(delta) * sd})
+                         "ES": norm.pdf(norm.ppf(ALPHA_ES)) / (1 - ALPHA_ES) * abs(delta) * sd,
+                         "VaR975": norm.ppf(ALPHA_ES) * abs(delta) * sd})
         # to-close risk under the options-implied (risk-neutral) distribution
         ST = to_close_distribution(st, rng=rng)
         pay = ((st["k_lo"][None, :] <= ST[:, None]) & (ST[:, None] < st["k_hi"][None, :])).astype(float)
@@ -209,7 +242,7 @@ def kupiec(n: int, x: int, p: float = 1 - ALPHA_VAR) -> float:
 
 def backtest(snap: pd.DataFrame) -> pd.DataFrame:
     real = snap[snap["method"] == "realised"][["ts", "variant", "pnl"]]
-    est = (snap[snap["method"].isin(["HS", "FHS", "MC", "DN"])].drop(columns=["pnl"], errors="ignore")
+    est = (snap[snap["method"].isin(["HS", "FHS", "FHS_TOD", "MC", "DN"])].drop(columns=["pnl"], errors="ignore")
            .merge(real, on=["ts", "variant"]))
     rows = []
     for (v, mth), g in est.groupby(["variant", "method"]):

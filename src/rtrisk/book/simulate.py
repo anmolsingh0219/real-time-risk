@@ -40,6 +40,8 @@ class Config:
     band: tuple = (0.02, 0.98)    # ... with mid inside this band
     min_minutes_to_close: float = 15.0
     snapshot_every: int = 15      # minutes between VaR snapshots
+    latency_min: int = 0          # order reaches Kalshi this many minutes after the signal; it is an
+                                  # IOC limit at the price seen, so it fills only if the quote is still there
 
 
 def kalshi_fee(price, qty):
@@ -110,6 +112,10 @@ def generate_trades(d: DayData, cfg: Config) -> pd.DataFrame:
     q["edge_sell"] = q["k_bid"] - q["p_svi"] - fee_rate_s - cfg.threshold
     cand = q[(q["edge_buy"] > 0) | (q["edge_sell"] > 0)].sort_values(["ts", "ticker"])
 
+    later = None
+    if cfg.latency_min:
+        later = d.quotes.set_index(["ticker", "ts"])[["k_bid", "k_ask", "p_svi"]]
+    lag = pd.Timedelta(minutes=cfg.latency_min)
     pos: dict[str, int] = {}
     last: dict[str, pd.Timestamp] = {}
     cool = pd.Timedelta(minutes=cfg.cooldown_min)
@@ -119,17 +125,29 @@ def generate_trades(d: DayData, cfg: Config) -> pd.DataFrame:
         if t0 is not None and r.ts - t0 < cool:
             continue
         cur = pos.get(r.ticker, 0)
-        if r.edge_buy > 0:
+        buy = r.edge_buy > 0
+        if buy:
             qty, price = min(cfg.clip, cfg.max_pos - cur), r.k_ask
         else:
             qty, price = -min(cfg.clip, cfg.max_pos + cur), r.k_bid
         if qty == 0:
             continue
+        ts_fill, fair = r.ts, r.p_svi
+        if later is not None:  # the quote we saw may be gone when the order arrives
+            ts_fill = r.ts + lag
+            try:
+                b, a, fair = later.loc[(r.ticker, ts_fill)]
+            except KeyError:
+                continue
+            ok = (0 < a <= price) if buy else (1 > b >= price > 0)
+            if not ok or not np.isfinite(fair):
+                continue
+            price = a if buy else b
         fee = kalshi_fee(price, abs(qty))
         pos[r.ticker] = cur + qty
         last[r.ticker] = r.ts
-        rows.append({"ts": r.ts, "ticker": r.ticker, "qty": qty, "price": price, "fee": fee,
-                     "fair": r.p_svi, "edge": qty * (r.p_svi - price) - fee})
+        rows.append({"ts": ts_fill, "ticker": r.ticker, "qty": qty, "price": price, "fee": fee,
+                     "fair": fair, "edge": qty * (fair - price) - fee})
     return pd.DataFrame(rows, columns=["ts", "ticker", "qty", "price", "fee", "fair", "edge"])
 
 

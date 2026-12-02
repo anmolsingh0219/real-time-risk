@@ -111,7 +111,7 @@ def select_contracts(defs: pd.DataFrame, day: date, spot: float,
 
 
 def pull_day(day: date, underlying: str = "SPX", max_cost: float = config.DATABENTO_MAX_COST_USD,
-             estimate_only: bool = False) -> dict:
+             estimate_only: bool = False, max_dte: int = config.DATABENTO_MAX_DTE) -> dict:
     """Definitions + 1-min quotes for one trading day, near-the-money, <= max_dte. Cost-capped."""
     c = client()
     parent = config.DATABENTO_PARENTS[underlying]
@@ -139,7 +139,7 @@ def pull_day(day: date, underlying: str = "SPX", max_cost: float = config.DATABE
     if estimate_only:
         return out
 
-    sel = select_contracts(defs, day, spot)
+    sel = select_contracts(defs, day, spot, max_dte=max_dte)
     out["contracts"] = len(sel)
     out["expiries"] = sorted(str(x) for x in sel["expiration_date"].unique())
     symbols = sel["raw_symbol"].tolist()
@@ -167,7 +167,7 @@ def _already_pulled(tag: str) -> bool:
 
 
 def backfill(start: date, end: date, underlying: str = "SPX", per_day_cap: float = 0.5,
-             total_cap: float = 7.0) -> dict:
+             total_cap: float = 7.0, max_dte: int = config.DATABENTO_MAX_DTE) -> dict:
     """Pull each trading day in [start, end]; stop before total estimated spend exceeds total_cap."""
     avail_end = pd.Timestamp(dataset_range()["end"])
     days = [d.date() for d in pd.bdate_range(start, end)]
@@ -184,7 +184,7 @@ def backfill(start: date, end: date, underlying: str = "SPX", per_day_cap: float
             skipped.append((str(day), "no index close (holiday/half day)"))
             continue
         try:
-            r = pull_day(day, underlying, max_cost=min(per_day_cap, total_cap - spent))
+            r = pull_day(day, underlying, max_cost=min(per_day_cap, total_cap - spent), max_dte=max_dte)
         except CostCapExceeded as e:
             log.warning("%s stopped: %s", day, e)
             skipped.append((str(day), f"cost cap: {e}"))
