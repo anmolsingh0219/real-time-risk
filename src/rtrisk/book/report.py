@@ -158,11 +158,17 @@ def fig_day(day: date, plt):
 def fig_cum_pnl(d: pd.DataFrame, plt):
     fig, ax = plt.subplots(figsize=(7.4, 3.6))
     x = pd.to_datetime(d["day"])
+    ends = {}
     for v, lab in VARIANT_LABEL.items():
         c = d[f"pnl_{v}"].cumsum()
         ax.plot(x, c, color=VARIANT_COLOR[v], lw=1.8, label=lab)
-        val = c.iloc[-1]
-        ax.text(x.iloc[-1], val, f"  {'-' if val < 0 else ''}${abs(val):,.0f}", color=INK2, va="center", fontsize=8)
+        ends[v] = c.iloc[-1]
+    gap = 0.045 * (max(ends.values()) - min(min(ends.values()), 0))  # keep end labels apart
+    placed = []
+    for v, val in sorted(ends.items(), key=lambda kv: kv[1]):
+        y = val if not placed or val - placed[-1] >= gap else placed[-1] + gap
+        placed.append(y)
+        ax.text(x.iloc[-1], y, f"  {'-' if val < 0 else ''}${abs(val):,.0f}", color=INK2, va="center", fontsize=8)
     ax.axhline(0, color=INK2, lw=0.8)
     ax.set_ylabel("cumulative P&L ($)")
     ax.set_title("Cumulative P&L of the same Kalshi trades under four hedging choices")
