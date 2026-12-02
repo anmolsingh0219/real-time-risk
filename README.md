@@ -14,7 +14,8 @@ A Kalshi contract that pays $1 if the S&P 500 closes above *K* at 4pm is a **cas
 - [x] Robustness: out-of-sample months, day-bootstrap inference, latency, fills vs trade prints, parameter grid, VaR backtests
 - [x] Vol-surface fit (SVI, every minute) and option-implied digital/range prices for every Kalshi 4pm S&P contract
 - [x] Agreement and calibration vs Kalshi quotes and settlements; fee-aware edge preview
-- [ ] Full mispricing / market-making study (maker vs taker, sizing)
+- [x] Case study: Kalshi FOMC markets vs fed funds futures (2026 meetings)
+- [ ] Passive market making (Avellaneda–Stoikov), future work
 - [x] Hedged binary book: Greeks, minute-by-minute P&L explain, VaR/ES (HS, FHS, MC, delta-normal) with Kupiec backtest, stress tests, pin risk
 - [x] Real-time risk dashboard: replay any day minute by minute with live risk recomputation, plus a live Kalshi ladder
 
@@ -97,6 +98,22 @@ Everything was developed on Oct–Nov. Jan–Sep was then added and run with eve
 
 `rtrisk book-report` writes `data/derived/report/book_summary.md` and its figures: digital Greeks near expiry, the day's risk dashboard, cumulative P&L, attribution waterfall, VaR backtest, stress grids and pin risk.
 
+## Case study: Kalshi FOMC markets vs fed funds futures (`rtrisk fed-data`, `rtrisk fed-report`)
+
+The same "prediction market vs derivatives" question, applied to the eight 2026 FOMC meetings (Kalshi `KXFEDDECISION`).
+
+- **Kalshi side:** the probability-weighted expected move.
+- **Futures side:** CME-FedWatch arithmetic on 30-day fed funds futures (ZQ, Databento GLBX.MDP3, 1-minute bars, ~$2). Every 2026 meeting sits next to a month with no meeting, whose contract pins the pre- or post-meeting rate.
+
+Findings:
+- **Levels agree:** within ~1bp in the final week (correlation 0.99). Kalshi runs slightly more dovish.
+- **Accuracy:** a day before, both were within ~2bp of the decision on average. Both priced the Sep 16 +25bp hike at ~88%.
+- **Price discovery happens in futures.**
+  - 5-minute futures changes lead Kalshi; the reverse does not hold.
+  - After 8:30 ET data releases, futures finish 91% of their move in 1 minute, against 35% for Kalshi, which needs ~10–20 minutes.
+  - This is the same lag behind the S&P edge.
+- **Event risk:** ZQ hedges ~40% of a Kalshi Fed position's daily risk before the meeting (R² 0.63). Through the announcement it can't: the binary jumps to 0/1, so the hedged book still swings −$3.1k / +$0.6k / −$5.7k (hold / +25 / +50bp) on 10,000 contracts.
+
 ## Dashboard (`rtrisk dashboard`)
 
 A Streamlit app at http://localhost:8501 with two modes.
@@ -155,6 +172,7 @@ uv run rtrisk price-report                  # summary tables + figures
 uv run rtrisk book                          # simulate the book, hedges, Greeks, VaR snapshots (all days)
 uv run rtrisk book-report                   # book tables + figures
 uv run rtrisk robustness                    # out-of-sample, bootstrap, latency, fills, sensitivity, VaR tests
+uv run rtrisk fed-data && uv run rtrisk fed-report   # Fed case study (~$2 of Databento)
 uv run rtrisk dashboard                     # real-time risk dashboard (replay + live Kalshi)
 uv run pytest                               # pricing + valuation tests
 ```
@@ -199,6 +217,8 @@ src/rtrisk/
   dashboard/engine.py    risk at a tick (replay) + live Kalshi ladder and implied fit
   research/robustness.py out-of-sample split, day-bootstrap CIs, latency & parameter grids, VaR backtests
   research/fills.py      simulated fills vs Kalshi trade prints
+  fed/data.py            Kalshi FOMC markets + fed funds futures (ZQ) collection
+  fed/analysis.py        FedWatch arithmetic, agreement, lead-lag, release reaction, event-risk hedge
   dashboard/app.py       Streamlit UI
   cli.py                 rtrisk command
 tests/test_pricing.py    IV round trip, digital = -dC/dK, SVI normalisation, fit recovery

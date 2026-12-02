@@ -140,6 +140,10 @@ def main() -> None:
     rb.add_argument("--fills-days", type=int, default=40)
     rb.add_argument("--workers", type=int, default=6)
 
+    fd = sub.add_parser("fed-data", help="Kalshi FOMC markets (1-min) + fed funds futures (Databento, capped)")
+    fd.add_argument("--max-cost", type=float, default=2.5)
+    sub.add_parser("fed-report", help="Kalshi vs fed funds futures: agreement, lead-lag, releases, hedging")
+
     ds = sub.add_parser("dashboard", help="real-time risk dashboard (Streamlit): replay a day or watch Kalshi live")
     ds.add_argument("--port", type=int, default=8501)
 
@@ -197,6 +201,14 @@ def main() -> None:
     elif args.cmd == "robustness":
         from .research import robustness
         robustness.main(run_grids=not args.no_grids, fills_days=args.fills_days, workers=args.workers)
+    elif args.cmd == "fed-data":
+        from .fed import data as fed_data
+        z = fed_data.fetch_zq(max_cost=args.max_cost)
+        k = fed_data.fetch_kalshi()
+        print(f"ZQ bars: {len(z):,}; Kalshi candles: {len(k):,}")
+    elif args.cmd == "fed-report":
+        from .fed import analysis as fed_analysis
+        fed_analysis.main()
     elif args.cmd == "databento-backfill":
         from datetime import date
         from .collectors import databento_opra as dbo
