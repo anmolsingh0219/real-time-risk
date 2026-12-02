@@ -162,7 +162,7 @@ def _style():
         "axes.labelsize": 9, "xtick.color": INK2, "ytick.color": INK2, "xtick.labelsize": 8.5,
         "ytick.labelsize": 8.5, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6,
         "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False,
-        "legend.fontsize": 8.5, "font.size": 9, "lines.linewidth": 1.6, "figure.dpi": 150, "axes.axisbelow": True,
+        "legend.fontsize": 8.5, "font.size": 9, "lines.linewidth": 1.6, "figure.dpi": 150, "savefig.dpi": 220, "axes.axisbelow": True,
     })
     return plt
 
